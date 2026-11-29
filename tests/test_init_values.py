@@ -543,13 +543,11 @@ async def test_api_response_pushes(hass: HomeAssistant, api) -> None:
         {"GROUP_01": [{"key": "P_WW_SOLL", "value": "52", "definition": {}}]},
     )
     assert coord.data["P_WW_SOLL"] == "52"
-    await hass.async_block_till_done()
     # P_WW_SOLL is the hot water heating unit target.
     assert _state(hass, "P_WW_SOLL").state == "52"
 
     # Changed on the WPM itself: only the change bundle carries it.
     await coord._handle_live_values({"P_WW_SOLL": 55})
-    await hass.async_block_till_done()
     assert _state(hass, "P_WW_SOLL").state == "55"
 
     # Operation mode incl. automatic flag; the list response is ignored.

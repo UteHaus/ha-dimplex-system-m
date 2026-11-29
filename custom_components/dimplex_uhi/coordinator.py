@@ -39,9 +39,7 @@ MODE_LIMIT_FIELDS = ("limitTempHeating", "limitTempCooling", "delayTimeHours")
 HOT_WATER_UNIT = "WW"
 POOL_TYPE = "SCHWIMMBAD"
 WW_MIN_KEY = "P_WW_MIN_TEMP"
-# Function data keys holding the target of a heating unit (as read by the
-# UHI's uhi_getHeatingunitTemperature.py). They also arrive in the change
-# bundles, e.g. when the setpoint is changed on the WPM itself.
+# Function data keys behind a heating unit target (also pushed in change bundles).
 UNIT_TARGET_KEYS: dict[str, str] = {"P_WW_SOLL": "WW", "P_SW_SOLL": "SW"}
 
 _LOGGER = logging.getLogger(__name__)
