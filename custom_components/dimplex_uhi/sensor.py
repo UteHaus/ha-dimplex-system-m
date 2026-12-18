@@ -27,10 +27,12 @@ from .models import (
     ENERGY_POWER_KEY,
     PLATFORM_SENSOR,
     SMART_GRID_KEYS,
+    TOTAL_INCREASING_KEYS,
     coerce_number,
     resolve_sensor_classes,
     resolve_unit_for_key,
     smart_grid_state,
+    unsigned_counter,
 )
 from .names import label, resolve_option_label
 
@@ -75,6 +77,8 @@ class DimplexUhiSensor(DimplexUhiEntity, SensorEntity):
         device_class, state_class = resolve_sensor_classes(unit)
         if device_class:
             self._attr_device_class = device_class
+        if key in TOTAL_INCREASING_KEYS:
+            state_class = SensorStateClass.TOTAL_INCREASING
         self._unit_state_class = state_class
 
     @property
@@ -83,7 +87,10 @@ class DimplexUhiSensor(DimplexUhiEntity, SensorEntity):
         if isinstance(value, bool):
             return value
         # Convert numeric strings to a number, otherwise keep the original.
-        return coerce_number(value)
+        value = coerce_number(value)
+        if self._key in TOTAL_INCREASING_KEYS:
+            return unsigned_counter(value)
+        return value
 
     @property
     def state_class(self) -> SensorStateClass | None:
