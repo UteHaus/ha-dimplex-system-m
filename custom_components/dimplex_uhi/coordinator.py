@@ -27,7 +27,12 @@ from .const import (
     SNAPSHOT_GROUPS,
     SOCKET_SILENT_AFTER,
 )
-from .models import HEAT_METER_GROUP, HEAT_METER_MAX_STEP, combine_heat_meter
+from .models import (
+    HEAT_METER_GROUP,
+    HEAT_METER_MAX_STEP,
+    coerce_number,
+    combine_heat_meter,
+)
 
 # Live key carrying the active operation mode (same id as /api/operationmode).
 MODE_KEY = "BA_aktiv"
@@ -39,6 +44,8 @@ MODE_LIMIT_FIELDS = ("limitTempHeating", "limitTempCooling", "delayTimeHours")
 HOT_WATER_UNIT = "WW"
 POOL_TYPE = "SCHWIMMBAD"
 WW_MIN_KEY = "P_WW_MIN_TEMP"
+# Function data keys behind a heating unit target (also pushed in change bundles).
+UNIT_TARGET_KEYS: dict[str, str] = {"P_WW_SOLL": "WW", "P_SW_SOLL": "SW"}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -239,6 +246,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             key = item["key"]
             values[key] = item.get("value")
+            self._take_over_unit_target(key, values[key])
             if group_name is not None:
                 self.key_group[key] = group_name
             definition = item.get("definition")
@@ -374,6 +382,14 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(rapid, dict) and rapid.get("level") is not None:
             unit["rapidheating"] = int(rapid["level"])
 
+    @callback
+    def _take_over_unit_target(self, key: str, value: Any) -> None:
+        """A freshly read/pushed target key updates its heating unit."""
+        if key in UNIT_TARGET_KEYS:
+            self._apply_heating_unit_values(
+                UNIT_TARGET_KEYS[key], {"target": coerce_number(value)}
+            )
+
     def heating_unit_present(self, unit_id: str) -> bool:
         """The pool is listed when configured; only use it with a reading."""
         unit = self.heating_units.get(unit_id) or {}
@@ -386,6 +402,8 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_bundle = time.monotonic()
         merged: dict[str, Any] = dict(self.data or {})
         merged.update(values)
+        for key, value in values.items():
+            self._take_over_unit_target(key, value)
         self._apply_heat_meters(merged, snapshot=False)
         if MODE_KEY in values:
             try:
@@ -426,6 +444,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if body.get("key") is None or body.get("value") is None:
                 return
             values[body["key"]] = body["value"]
+            self._take_over_unit_target(body["key"], body["value"])
         else:
             return
         self._apply_heat_meters(values, snapshot)
