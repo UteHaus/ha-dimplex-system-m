@@ -27,7 +27,12 @@ from .const import (
     SNAPSHOT_GROUPS,
     SOCKET_SILENT_AFTER,
 )
-from .models import coerce_number
+from .models import (
+    HEAT_METER_GROUP,
+    HEAT_METER_MAX_STEP,
+    coerce_number,
+    combine_heat_meter,
+)
 
 # Live key carrying the active operation mode (same id as /api/operationmode).
 MODE_KEY = "BA_aktiv"
@@ -95,6 +100,8 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Platform callbacks to discover new keys dynamically.
         self._known_keys: set[str] = set()
         self.new_key_listeners: list[Any] = []
+        # Last accepted heat meter readings (kWh) by key.
+        self._heat_meters: dict[str, int] = {}
 
     # ---------------- Setup ----------------
     async def async_prepare(self) -> None:
@@ -168,6 +175,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         values: dict[str, Any] = dict(self.data or {})
         for group_name, items in groups.items():
             self._merge_items(values, items, group_name)
+        self._apply_heat_meters(values, snapshot=HEAT_METER_GROUP in groups)
         self._notify_new_keys(values.keys())
         return values
 
@@ -244,6 +252,28 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             definition = item.get("definition")
             if isinstance(definition, dict):
                 self.definitions[key] = definition
+
+    def _apply_heat_meters(self, values: dict[str, Any], snapshot: bool) -> None:
+        """Replace WMZ_H/WMZ_WW (0 from the UHI) by their register blocks.
+
+        Live blocks arrive in separate change bundles, so at a rollover one
+        reading can be off by 10 000 kWh; keep the last plausible value then.
+        A group snapshot reads both blocks at once and is always taken, so a
+        meter reset or a bad first value cannot freeze the sensor.
+        """
+        for key in ("WMZ_H", "WMZ_WW"):
+            total = combine_heat_meter(values, key)
+            if total is None:
+                continue
+            last = self._heat_meters.get(key)
+            if (
+                not snapshot
+                and last is not None
+                and not 0 <= total - last <= HEAT_METER_MAX_STEP
+            ):
+                total = last
+            self._heat_meters[key] = total
+            values[key] = total
 
     async def _async_refresh_version(self) -> None:
         try:
@@ -374,6 +404,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         merged.update(values)
         for key, value in values.items():
             self._take_over_unit_target(key, value)
+        self._apply_heat_meters(merged, snapshot=False)
         if MODE_KEY in values:
             try:
                 self.current_mode_id = int(values[MODE_KEY])
@@ -400,9 +431,11 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.async_update_listeners()
             return
         values: dict[str, Any] = dict(self.data or {})
+        snapshot = False
         if route == "functiondata.groups" and isinstance(body, dict):
             for group_name, items in body.items():
                 self._merge_items(values, items, group_name)
+            snapshot = HEAT_METER_GROUP in body
         elif route == "functiondata.group":
             self._merge_items(values, body, None)
         elif route == "functiondata.key" and isinstance(body, dict):
@@ -414,6 +447,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._take_over_unit_target(body["key"], body["value"])
         else:
             return
+        self._apply_heat_meters(values, snapshot)
         self._notify_new_keys(values.keys())
         self._async_push_data(values)
 

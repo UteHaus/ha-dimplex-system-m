@@ -567,6 +567,110 @@ async def test_energy_left_riemann(hass: HomeAssistant, api) -> None:
     assert ent.native_value == pytest.approx(1.0, abs=1e-3)
 
 
+# Counters as reported by the UHI 4.3.4 on the heat pump (WMZ_H is always 0
+# in GROUP_01: the UHI group script only combines 'Z_WMZ_H').
+COUNTER_GROUPS = {
+    **GROUPS,
+    "GROUP_01": [
+        *GROUPS["GROUP_01"],
+        {"key": "BS_Vd1", "value": 8386, "definition": {"physicalUnit": "NO_UNIT"}},
+        {"key": "BS_ZWE", "value": 104, "definition": {"physicalUnit": "NO_UNIT"}},
+        {
+            "key": "BS_Vd1_SV_H",
+            "value": 31919,
+            "definition": {"physicalUnit": "NO_UNIT"},
+        },
+        {"key": "WMZ_H", "value": 0, "definition": {"physicalUnit": "NO_UNIT"}},
+    ],
+    "WAERMEMENGEN": [
+        {"key": "WMZ_H_ST1bis4", "value": 4062, "definition": {}},
+        {"key": "WMZ_H_ST5bis8", "value": 5, "definition": {}},
+        {"key": "WMZ_H_ST9bis12", "value": 0, "definition": {}},
+        {"key": "WMZ_WW_ST1bis4", "value": 5119, "definition": {}},
+        {"key": "WMZ_WW_ST5bis8", "value": 0, "definition": {}},
+        {"key": "WMZ_WW_ST9bis12", "value": 0, "definition": {}},
+    ],
+}
+
+
+async def test_runtime_and_start_counters(hass: HomeAssistant, api) -> None:
+    """Operating hours and compressor starts: enabled, cumulative statistics."""
+    api["get_function_data_groups"].return_value = COUNTER_GROUPS
+    _, coord = await _setup(hass)
+    hours = _state(hass, "BS_Vd1")
+    assert hours.state == "8386"
+    assert hours.attributes["unit_of_measurement"] == "h"
+    assert hours.attributes["device_class"] == "duration"
+    assert hours.attributes["state_class"] == "total_increasing"
+    assert _state(hass, "BS_ZWE").attributes["unit_of_measurement"] == "h"
+    starts = _state(hass, "BS_Vd1_SV_H")
+    assert starts.state == "31919"
+    assert starts.attributes["state_class"] == "total_increasing"
+    assert "unit_of_measurement" not in starts.attributes
+    reg = er.async_get(hass).async_get(starts.entity_id)
+    assert reg.disabled_by is None and reg.entity_category is None
+
+    # The UHI reads registers above 32768 as signed 16-bit values.
+    await coord._handle_live_values({"BS_Vd1_SV_H": -32767})
+    assert _state(hass, "BS_Vd1_SV_H").state == "32769"
+
+
+async def test_heat_meter_snapshot_always_taken(hass: HomeAssistant, api) -> None:
+    """Group responses carry both blocks; they are taken even after a reset."""
+    api["get_function_data_groups"].return_value = COUNTER_GROUPS
+    _, coord = await _setup(hass)
+    assert _state(hass, "WMZ_H").state == "54062"
+    reset = [
+        {"key": "WMZ_H_ST1bis4", "value": 12},
+        {"key": "WMZ_H_ST5bis8", "value": 0},
+    ]
+    # A live update alone is rejected as implausible ...
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 12, "WMZ_H_ST5bis8": 0})
+    assert _state(hass, "WMZ_H").state == "54062"
+    # ... a groups response (another client) is taken, UHI's WMZ_H=0 ignored.
+    coord._handle_api_response(
+        "functiondata.groups",
+        {"WAERMEMENGEN": reset, "GROUP_01": [{"key": "WMZ_H", "value": 0}]},
+    )
+    await hass.async_block_till_done()
+    assert _state(hass, "WMZ_H").state == "12"
+    # The regular poll as well.
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 9000})
+    assert _state(hass, "WMZ_H").state == "12"
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "WMZ_H").state == "54062"
+
+
+async def test_heat_meter_combined_from_blocks(hass: HomeAssistant, api) -> None:
+    api["get_function_data_groups"].return_value = COUNTER_GROUPS
+    _, coord = await _setup(hass)
+    heat = _state(hass, "WMZ_H")
+    assert heat.state == "54062"
+    assert heat.attributes["unit_of_measurement"] == "kWh"
+    assert heat.attributes["device_class"] == "energy"
+    assert heat.attributes["state_class"] == "total_increasing"
+    assert _state(hass, "WMZ_WW").state == "5119"
+
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 4070})
+    assert _state(hass, "WMZ_H").state == "54070"
+
+    # Blocks arrive one by one at a rollover; neither a drop (taken as a meter
+    # reset by the statistics) nor a jump of 10 000 kWh may show up.
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 8000})
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 9999})
+    await coord._handle_live_values({"WMZ_H_ST5bis8": 6})
+    assert _state(hass, "WMZ_H").state == "59999"
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 1})
+    assert _state(hass, "WMZ_H").state == "60001"
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 5000})
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 9999})
+    await coord._handle_live_values({"WMZ_H_ST1bis4": 2})
+    assert _state(hass, "WMZ_H").state == "69999"
+    await coord._handle_live_values({"WMZ_H_ST5bis8": 7})
+    assert _state(hass, "WMZ_H").state == "70002"
+
+
 async def test_config_flow_uses_serial_without_mac(hass: HomeAssistant, api) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}

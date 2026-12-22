@@ -97,6 +97,13 @@ CURATED_SENSOR_KEYS: frozenset[str] = frozenset(
         "WPIO2_r_ECT_AC_Inp_Power",
         "WPIO2_r_ECT_AC_Inp_Volt",
         "WPIO2_r_ECT_Comp_Hz",
+        # Efficiency: runtime, starts, backup heater, heat produced.
+        "BS_Vd1",
+        "BS_Vd1_SV_H",
+        "BS_Vd1_SV_WW",
+        "BS_ZWE",
+        "WMZ_H",
+        "WMZ_WW",
     }
 )
 
@@ -118,12 +125,56 @@ def resolve_unit(definition: dict | None, meta: dict | None) -> str | None:
 
 
 # Unit overrides for keys whose UHI physicalUnit is missing (NO_UNIT)
-# but whose quantity is known (inverter telemetry).
+# but whose quantity is known (inverter telemetry, counters).
 KEY_UNIT_OVERRIDES: dict[str, str] = {
     "WPIO2_r_ECT_AC_Inp_Power": "W",
     "WPIO2_r_ECT_AC_Inp_Volt": "V",
     "WPIO2_r_ECT_Comp_Hz": "Hz",
+    "BS_Vd1": "h",
+    "BS_Vd2": "h",
+    "BS_PupVen": "h",
+    "BS_WUP": "h",
+    "BS_SUP": "h",
+    "BS_ZWE": "h",
+    "WMZ_H": "kWh",
+    "WMZ_WW": "kWh",
 }
+
+# Ever-growing counters (operating hours, compressor starts, heat quantity):
+# long-term statistics as totals.
+TOTAL_INCREASING_KEYS: frozenset[str] = frozenset(
+    {k for k, unit in KEY_UNIT_OVERRIDES.items() if unit in ("h", "kWh")}
+    | {"BS_Vd1_SV_H", "BS_Vd1_SV_K", "BS_Vd1_SV_WW", "BS_Vd1_SV_SW"}
+)
+
+# Heat meters (kWh) split into 4-digit registers by the WPM. The UHI combines
+# them as ST1bis4 + 10000 * ST5bis8 (uhi_getOperationData.py), but its group
+# script reports WMZ_H/WMZ_WW as 0.
+HEAT_METER_GROUP = "WAERMEMENGEN"
+# A larger step between two live readings is a half-updated rollover of the
+# blocks (they arrive in separate change bundles), not real heat.
+HEAT_METER_MAX_STEP = 5000
+
+
+def combine_heat_meter(values: dict[str, Any], key: str) -> int | None:
+    """Heat meter in kWh from its register blocks, if both are known."""
+    try:
+        low = int(float(values[f"{key}_ST1bis4"]))
+        mid = int(float(values[f"{key}_ST5bis8"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return low + 10_000 * mid
+
+
+def unsigned_counter(value: Any) -> Any:
+    """Undo the UHI's signed 16-bit reading of a counter register.
+
+    The UHI turns register values above 32768 into negative numbers.
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value < 0:
+        return value + 65536
+    return value
+
 
 # Key of the electrical power input (basis of the energy calculation).
 ENERGY_POWER_KEY = "WPIO2_r_ECT_AC_Inp_Power"
