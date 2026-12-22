@@ -40,6 +40,18 @@ itself.
   power, voltage, energy, etc.), including correct icons and long-term statistics.
 - **Energy meter**: a derived `Power consumption` sensor integrates the AC power
   input over time (kWh) and can be used in the Home Assistant Energy dashboard.
+- **Efficiency counters** (enabled by default): compressor and backup heater
+  operating hours (h), compressor starts for heating and hot water, and the
+  heat produced for heating and hot water (kWh), all as cumulative statistics.
+  The UHI reports the heat meters as 0; the integration combines them from the
+  WPM's 4-digit registers (`WMZ_*_ST1bis4 + 10000 × ST5bis8`) and ignores the
+  half-updated value at a register rollover. Daily starts, minutes per start
+  or a daily COP (heat ÷ power consumption) can then be built with utility
+  meter and template helpers.
+  When updating an existing installation, the counters that were already
+  registered stay disabled: enable them on the device page. Home Assistant
+  then reports a changed unit/state class for their statistics under
+  *Developer tools → Statistics*; fix it there (delete the old statistics).
 - Automatic detection of new operating-data keys at runtime.
 - Curated core entities are enabled by default; the long tail is added as
   disabled diagnostic entities and can be turned on when needed.
