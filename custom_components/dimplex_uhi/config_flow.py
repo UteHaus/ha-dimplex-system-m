@@ -72,6 +72,9 @@ class DimplexUhiConfigFlow(ConfigFlow, domain=DOMAIN):
     """Guided setup."""
 
     VERSION = 1
+    # 2: entity registry migrated once, token/device_id dropped (migrate.py).
+    # Later registry cleanups need their own minor version and step there.
+    MINOR_VERSION = 2
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

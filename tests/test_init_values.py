@@ -173,7 +173,7 @@ async def _setup(hass, options=None):
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=SERIAL,
-        # token/device_id: left over in entries from before 0.3.0, ignored.
+        # token/device_id: left over in entries from 0.2.x, removed by migration.
         data={
             "name": "WP",
             "host": "uhi",
@@ -723,7 +723,14 @@ async def test_entity_migration(hass: HomeAssistant, api) -> None:
         domain=DOMAIN,
         unique_id=SERIAL,
         title="WP",
-        data={"name": "WP", "host": "uhi", "port": 8080, "language": "de"},
+        data={
+            "name": "WP",
+            "host": "uhi",
+            "port": 8080,
+            "language": "de",
+            "token": "x",
+            "device_id": "y",
+        },
     )
     entry.add_to_hass(hass)
     area = ar.async_get(hass).async_create("Keller")
@@ -775,6 +782,36 @@ async def test_entity_migration(hass: HomeAssistant, api) -> None:
     # Target taken by another entity: next free id, nothing overwritten.
     assert uid("sensor.wp_vorlauftemperatur") == f"{SERIAL}_E_Vorl_T"
     assert uid("sensor.wp_vorlauftemperatur_2") == f"{SERIAL}_E_Vorl_T_WP"
+    # Runs once: entry migrated, obsolete options dropped.
+    assert entry.minor_version == 2
+    assert "token" not in entry.data and "device_id" not in entry.data
+
+
+async def test_entity_migration_runs_once(hass: HomeAssistant, api) -> None:
+    """Ids the user chose after the migration are left alone."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=SERIAL,
+        title="WP",
+        minor_version=2,
+        data={"name": "WP", "host": "uhi", "port": 8080, "language": "de"},
+    )
+    entry.add_to_hass(hass)
+    area = ar.async_get(hass).async_create("Keller")
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
+    )
+    dr.async_get(hass).async_update_device(device.id, area_id=area.id)
+    chosen = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{SERIAL}_E_Vorl_T",
+        config_entry=entry,
+        suggested_object_id="keller_wp_vorlauf",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert er.async_get(hass).async_get(chosen.entity_id) is not None
 
 
 async def test_uhi_update(hass: HomeAssistant, api) -> None:

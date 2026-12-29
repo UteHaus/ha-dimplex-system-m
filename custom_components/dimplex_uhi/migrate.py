@@ -1,4 +1,4 @@
-"""Entity registry migration for entities replaced in 0.2.0 (added in 0.2.1)."""
+"""One-time config entry migration (entry minor version 1 -> 2)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from homeassistant.helpers import (
 from homeassistant.util import slugify
 
 from .const import DOMAIN
-from .coordinator import DimplexUhiCoordinator
 from .models import COMMISSIONING_KEYS, EXCLUDED_DISCOVERY_KEYS, WRITABLE_SPECS
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,13 +21,23 @@ _LOGGER = logging.getLogger(__name__)
 # Raw heating curve register, replaced by the heating curve shift of the
 # heating unit with a different scale: removed, not migrated.
 _REMOVED_NUMBERS = ("P_HK1_WK",)
+# Config options up to 0.2.x; the local UHI API never evaluated them.
+_REMOVED_OPTIONS = ("token", "device_id")
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version > 1:
+        return False  # Downgrade from a future version.
+    if entry.minor_version < 2:
+        _migrate_entities(hass, entry)
+        data = {k: v for k, v in entry.data.items() if k not in _REMOVED_OPTIONS}
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
+    return True
 
 
 @callback
-def async_migrate_entities(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: DimplexUhiCoordinator
-) -> None:
-    """Keep entity ids stable where entities were replaced.
+def _migrate_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Keep entity ids stable where entities were replaced (0.2.0).
 
     - Commissioning parameters became read-only: their number/select entity
       is replaced by a sensor with the same object id (number.x -> sensor.x).
@@ -38,7 +47,8 @@ def async_migrate_entities(
       renamed to the scheme of the other entities.
     """
     ent_reg = er.async_get(hass)
-    uid = coordinator.identifier
+    # Same identifier the coordinator uses for unique ids.
+    uid = entry.unique_id or entry.entry_id
 
     def find(domain: str, key: str) -> str | None:
         return ent_reg.async_get_entity_id(domain, DOMAIN, f"{uid}_{key}")
@@ -79,19 +89,14 @@ def async_migrate_entities(
     if find("number", "P_WW_SOLL") and (duplicate := find("number", "heatingunit_WW")):
         remove(duplicate)
 
-    _strip_area_prefix(hass, ent_reg, entry, coordinator)
+    _strip_area_prefix(hass, ent_reg, entry, uid)
 
 
 @callback
 def _strip_area_prefix(
-    hass: HomeAssistant,
-    ent_reg: er.EntityRegistry,
-    entry: ConfigEntry,
-    coordinator: DimplexUhiCoordinator,
+    hass: HomeAssistant, ent_reg: er.EntityRegistry, entry: ConfigEntry, uid: str
 ) -> None:
-    device = dr.async_get(hass).async_get_device(
-        identifiers={(DOMAIN, coordinator.identifier)}
-    )
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, uid)})
     if device is None or device.area_id is None:
         return
     area = ar.async_get(hass).async_get_area(device.area_id)

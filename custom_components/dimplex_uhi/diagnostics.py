@@ -11,8 +11,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .coordinator import DimplexUhiCoordinator
 
-# token/device_id: no longer asked for, but still in entries set up earlier.
-TO_REDACT = {"token", "device_id", "mac"}
+TO_REDACT = {"mac"}
 
 
 async def async_get_config_entry_diagnostics(
