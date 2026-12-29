@@ -64,12 +64,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # The socket runs as an entry background task: HA cancels it on unload.
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    coordinator: DimplexUhiCoordinator | None = hass.data.get(DOMAIN, {}).pop(
-        entry.entry_id, None
-    )
-    if coordinator is not None:
-        await coordinator.client.disconnect_socket()
+    hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return unload_ok
 
 

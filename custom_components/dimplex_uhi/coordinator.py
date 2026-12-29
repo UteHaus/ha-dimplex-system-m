@@ -114,31 +114,29 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client.on_connect = self._handle_socket_connect
         self.client.on_api_response = self._handle_api_response
 
-    async def async_connect_socket(self) -> None:
+    async def async_run_socket(self) -> None:
+        """Push socket session; it ends on disconnect, the next poll restarts it."""
         try:
-            await self.client.connect_socket()
+            await self.client.run_socket()
         except Exception as exc:  # noqa: BLE001
             # Only warn once; retries happen on every poll until it works.
             log = _LOGGER.debug if self._socket_warned else _LOGGER.warning
             log("Socket.IO connection failed (retrying on next poll): %s", exc)
             self._socket_warned = True
-        else:
-            self._socket_warned = False
 
     @callback
     def _ensure_socket(self) -> None:
-        """(Re)start the socket connection in the background if needed."""
-        if self.client.socket_active:
-            return
+        """(Re)start the socket session in the background if needed."""
         if self._socket_task is not None and not self._socket_task.done():
             return
         self._socket_task = self.entry.async_create_background_task(
-            self.hass, self.async_connect_socket(), f"{DOMAIN} socket connect"
+            self.hass, self.async_run_socket(), f"{DOMAIN} socket"
         )
 
     @callback
     def _handle_socket_connect(self) -> None:
         """Catch up on changes missed while the socket was down."""
+        self._socket_warned = False
         # Grace period until the first change bundle arrives.
         self._last_bundle = time.monotonic()
         if not self._socket_seen:

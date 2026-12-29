@@ -3,20 +3,19 @@
 Only existing endpoints/socket are used – NO change to the UHI.
 
 - REST (aiohttp): read version, read/set operation mode, read/set function data
-- Socket.IO (python-socketio asyncio, compatible with UHI socket.io server v2):
-  live operating data via event 'uhi.collector.operationdata.change-bundle'
+- Socket.IO 2 over an aiohttp websocket: live operating data via event
+  'uhi.collector.operationdata.change-bundle' and 'api.response'
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
-from contextlib import suppress
 import json
 import logging
+import time
 from typing import Any
 
 import aiohttp
-import socketio
 
 from .const import API_RESPONSE_EVENT, OPERATIONDATA_EVENT, SOCKETIO_PATH
 
@@ -112,7 +111,7 @@ class UhiApiClient:
         self._session = session
         self._base_url = base_url.rstrip("/")
 
-        self._sio: socketio.AsyncClient | None = None
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
         # Set by the coordinator.
         self.on_operationdata: Callable[[dict[str, Any]], Awaitable[None]] | None = (
             None
@@ -123,13 +122,8 @@ class UhiApiClient:
         self.on_api_response: Callable[[str, Any, str], None] | None = None
 
     @property
-    def socket_active(self) -> bool:
-        """True once a socket session exists (incl. automatic reconnects)."""
-        return self._sio is not None
-
-    @property
     def socket_connected(self) -> bool:
-        return self._sio is not None and self._sio.connected
+        return self._ws is not None and not self._ws.closed
 
     # ---------------- REST ----------------
     async def _request(
@@ -240,49 +234,71 @@ class UhiApiClient:
         )
 
     # ---------------- Socket.IO ----------------
-    async def connect_socket(self) -> None:
-        url = self._base_url
-        sio = socketio.AsyncClient(
-            reconnection=True,
-            reconnection_delay=2,
-            logger=False,
-            engineio_logger=False,
-        )
+    # The UHI runs socket.io 2.x (Engine.IO protocol 3) and only broadcasts
+    # events, so a plain websocket suffices: no python-socketio, whose <5
+    # pin would downgrade the version HA core needs.
+    async def run_socket(self) -> None:
+        """Receive push events until the socket closes; raises on failure.
 
-        @sio.event
-        async def connect() -> None:
-            _LOGGER.debug("Socket.IO connected (%s)", url)
+        Run it as a background task; cancelling it disconnects.
+        """
+        url = f"{self._base_url}{SOCKETIO_PATH}/?EIO=3&transport=websocket"
+        async with self._session.ws_connect(url) as ws:
+            # Engine.IO open packet: 0{"sid", "pingInterval", "pingTimeout"} (ms)
+            opened = await ws.receive_str(timeout=30)
+            if not opened.startswith("0"):
+                raise UhiConnectionError(f"Unexpected handshake: {opened[:50]}")
+            handshake = json.loads(opened[1:])
+            interval = handshake["pingInterval"] / 1000
+            timeout = handshake["pingTimeout"] / 1000
+            self._ws = ws
+            try:
+                await self._read_socket(ws, interval, timeout)
+            finally:
+                self._ws = None
+        _LOGGER.warning("Socket.IO disconnected")
+
+    async def _read_socket(
+        self, ws: aiohttp.ClientWebSocketResponse, interval: float, timeout: float
+    ) -> None:
+        """Dispatch events and ping (Engine.IO 3: the client pings)."""
+        next_ping = last_rx = time.monotonic()
+        while True:
+            now = time.monotonic()
+            if now - last_rx > interval + timeout:
+                return  # No pong: the UHI is gone.
+            if now >= next_ping:
+                await ws.send_str("2")
+                next_ping = now + interval
+            try:
+                msg = await ws.receive(timeout=next_ping - now)
+            except TimeoutError:
+                continue
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                return  # Closed or error.
+            last_rx = time.monotonic()
+            if msg.data in ("1", "41"):  # Engine.IO close / disconnect
+                return
+            try:
+                await self._handle_packet(msg.data)
+            except Exception:
+                # One bad event must not cost the connection.
+                _LOGGER.exception("Bad Socket.IO packet: %.100s", msg.data)
+
+    async def _handle_packet(self, packet: str) -> None:
+        if packet == "40":  # Connected to the default namespace.
+            _LOGGER.debug("Socket.IO connected (%s)", self._base_url)
             if self.on_connect:
                 self.on_connect()
-
-        @sio.event
-        async def disconnect() -> None:
-            _LOGGER.warning("Socket.IO disconnected")
-
-        @sio.on(OPERATIONDATA_EVENT)
-        async def _on_bundle(data: Any) -> None:
+            return
+        if not packet.startswith("42"):  # Only events; pongs etc. are ignored.
+            return
+        event, data = json.loads(packet[2:])[:2]
+        if event == OPERATIONDATA_EVENT:
             values = data.get("payload") if isinstance(data, dict) else None
             if isinstance(values, dict) and self.on_operationdata:
                 await self.on_operationdata(values)
-
-        @sio.on(API_RESPONSE_EVENT)
-        async def _on_api_response(data: Any) -> None:
+        elif event == API_RESPONSE_EVENT:
             parsed = parse_api_response(data)
             if parsed is not None and self.on_api_response:
                 self.on_api_response(*parsed)
-
-        # python-socketio only reconnects automatically after a successful
-        # first connect; a failed attempt leaves no session behind so the
-        # caller can retry.
-        await sio.connect(
-            url,
-            socketio_path=SOCKETIO_PATH,
-            transports=["websocket", "polling"],
-        )
-        self._sio = sio
-
-    async def disconnect_socket(self) -> None:
-        if self._sio is not None:
-            with suppress(Exception):
-                await self._sio.disconnect()
-            self._sio = None

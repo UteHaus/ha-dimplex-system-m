@@ -158,8 +158,7 @@ def api():
         "start_update": AsyncMock(
             return_value={"code": 10, "state": "REQUESTED", "component": "UHI"}
         ),
-        "connect_socket": AsyncMock(),
-        "disconnect_socket": AsyncMock(),
+        "run_socket": AsyncMock(),
     }
     patches = [patch(f"{BASE}.{name}", mock) for name, mock in mocks.items()]
     for p in patches:
@@ -415,12 +414,12 @@ async def test_ww_min_write(hass: HomeAssistant, api) -> None:
 
 
 async def test_socket_retry_and_refresh_on_connect(hass: HomeAssistant, api) -> None:
-    api["connect_socket"].side_effect = ConnectionError("down")
+    api["run_socket"].side_effect = ConnectionError("down")
     _, coord = await _setup(hass)
-    assert api["connect_socket"].await_count == 1
+    assert api["run_socket"].await_count == 1
     await coord.async_refresh()
     await hass.async_block_till_done()
-    assert api["connect_socket"].await_count == 2
+    assert api["run_socket"].await_count == 2
 
     calls = api["get_function_data_groups"].await_count
     coord._handle_socket_connect()  # first connect after setup: no extra poll
