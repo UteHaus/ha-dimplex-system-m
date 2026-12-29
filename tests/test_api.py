@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from aiohttp import web
+from aiohttp import ClientSession, web
 from homeassistant.core import HomeAssistant
 import pytest
 from pytest_homeassistant_custom_component.test_util.aiohttp import (
@@ -50,7 +50,18 @@ async def test_request_errors_are_api_errors(
     await session.close()
 
 
-async def _uhi(aiohttp_client, packets: list[str], pong: bool = True):
+@pytest.fixture
+async def session():
+    """Session in the running loop, like HA's shared session.
+
+    The test client's own session can belong to another loop (older test
+    plugins), where aiohttp's receive timeout refuses to run.
+    """
+    async with ClientSession() as session:
+        yield session
+
+
+async def _uhi(aiohttp_client, session, packets: list[str], pong: bool = True):
     """Fake UHI: socket.io 2.4 / Engine.IO 3 sending `packets`, then idle."""
     pings = asyncio.Event()
 
@@ -70,12 +81,12 @@ async def _uhi(aiohttp_client, packets: list[str], pong: bool = True):
     app = web.Application()
     app.router.add_get("/broadcast/socket/", handler)
     server = await aiohttp_client(app)
-    return UhiApiClient(server.session, str(server.make_url(""))), pings
+    return UhiApiClient(session, str(server.make_url(""))), pings
 
 
-async def test_socket_push(socket_enabled, aiohttp_client) -> None:
+async def test_socket_push(socket_enabled, aiohttp_client, session) -> None:
     client, pings = await _uhi(
-        aiohttp_client, [OPEN % (50, 1000), "40", BUNDLE, API_RESPONSE]
+        aiohttp_client, session, [OPEN % (50, 1000), "40", BUNDLE, API_RESPONSE]
     )
     connected, bundles, responses = [], [], []
     client.on_connect = lambda: connected.append(True)
@@ -99,9 +110,11 @@ async def test_socket_push(socket_enabled, aiohttp_client) -> None:
     assert not client.socket_connected
 
 
-async def test_socket_survives_bad_event(socket_enabled, aiohttp_client) -> None:
+async def test_socket_survives_bad_event(
+    socket_enabled, aiohttp_client, session
+) -> None:
     client, pings = await _uhi(
-        aiohttp_client, [OPEN % (50, 1000), '42["x"]', BUNDLE, API_RESPONSE]
+        aiohttp_client, session, [OPEN % (50, 1000), '42["x"]', BUNDLE, API_RESPONSE]
     )
 
     async def broken(values):
@@ -128,9 +141,11 @@ async def test_socket_survives_bad_event(socket_enabled, aiohttp_client) -> None
     ],
     ids=["bad_handshake", "closed_by_uhi", "no_pong"],
 )
-async def test_socket_ends(socket_enabled, aiohttp_client, packets, pong) -> None:
+async def test_socket_ends(
+    socket_enabled, aiohttp_client, session, packets, pong
+) -> None:
     """The session ends (or fails), so the coordinator's next poll reconnects."""
-    client, _ = await _uhi(aiohttp_client, packets, pong)
+    client, _ = await _uhi(aiohttp_client, session, packets, pong)
     if packets[0].startswith("0"):
         await asyncio.wait_for(client.run_socket(), 2)
     else:
