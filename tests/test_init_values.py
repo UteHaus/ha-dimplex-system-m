@@ -173,7 +173,15 @@ async def _setup(hass, options=None):
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=SERIAL,
-        data={"name": "WP", "host": "uhi", "port": 8080, "language": "de"},
+        # token/device_id: left over in entries from before 0.3.0, ignored.
+        data={
+            "name": "WP",
+            "host": "uhi",
+            "port": 8080,
+            "language": "de",
+            "token": "x",
+            "device_id": "y",
+        },
         options=options or {},
     )
     entry.add_to_hass(hass)
@@ -705,6 +713,8 @@ async def test_config_flow_uses_serial_without_mac(hass: HomeAssistant, api) -> 
         )
     assert result["type"] == "create_entry"
     assert result["result"].unique_id == SERIAL
+    # No token/device id: the local UHI API does not evaluate them.
+    assert result["result"].data == {"name": "WP", "host": "uhi", "language": "de"}
 
 
 async def test_entity_migration(hass: HomeAssistant, api) -> None:

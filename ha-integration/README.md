@@ -63,8 +63,7 @@ itself.
 3. Restart Home Assistant.
 4. Go to *Settings → Devices & Services → Add Integration*, select the
    integration and enter the host (the port is optional, e.g. `8080`) and the
-   language. Token and device ID are not evaluated by the local UHI API and
-   can stay empty; they are only passed on as headers (e.g. for a proxy).
+   language. The local UHI API has no authentication.
 
 ## Manual installation
 

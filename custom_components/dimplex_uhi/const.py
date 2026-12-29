@@ -14,8 +14,6 @@ DEFAULT_DEVICE_NAME: Final = "Dimplex System M"
 # Config/options keys
 CONF_HOST: Final = "host"
 CONF_PORT: Final = "port"
-CONF_TOKEN: Final = "token"
-CONF_DEVICE_ID: Final = "device_id"
 CONF_NAME: Final = "name"
 CONF_LANGUAGE: Final = "language"
 CONF_VERSION_INTERVAL: Final = "version_interval"

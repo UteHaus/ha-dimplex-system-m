@@ -16,16 +16,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 
-from .api import UhiApiClient, UhiApiError, UhiAuthError
+from .api import UhiApiClient, UhiApiError
 from .const import (
-    CONF_DEVICE_ID,
     CONF_HOST,
     CONF_LANGUAGE,
     CONF_NAME,
     CONF_PARTY_HOURS,
     CONF_PORT,
     CONF_STATE_INTERVAL,
-    CONF_TOKEN,
     CONF_VERSION_INTERVAL,
     DEFAULT_DEVICE_NAME,
     DEFAULT_LANGUAGE,
@@ -57,14 +55,8 @@ async def _validate(hass, data: dict[str, Any]) -> dict[str, Any]:
     UHI 4.x reports the MAC; UHI 3.x does not, so fall back to the serial
     number of the heat pump manager.
     """
-    session = async_get_clientsession(hass)
     base_url = _build_base_url(data[CONF_HOST], data.get(CONF_PORT))
-    client = UhiApiClient(
-        session,
-        base_url,
-        token=data.get(CONF_TOKEN) or None,
-        device_id=data.get(CONF_DEVICE_ID) or None,
-    )
+    client = UhiApiClient(async_get_clientsession(hass), base_url)
     version = await client.get_version()
     uhi = version.get("uhi") or {}
     device_id = uhi.get("mac")
@@ -88,8 +80,6 @@ class DimplexUhiConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 info = await _validate(self.hass, user_input)
-            except UhiAuthError:
-                errors["base"] = "invalid_auth"
             except UhiApiError:
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
@@ -107,8 +97,6 @@ class DimplexUhiConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_NAME, default=DEFAULT_DEVICE_NAME): str,
                 vol.Required(CONF_HOST): str,
                 vol.Optional(CONF_PORT): cv.port,
-                vol.Optional(CONF_TOKEN, default=""): str,
-                vol.Optional(CONF_DEVICE_ID, default=""): str,
                 vol.Required(
                     CONF_LANGUAGE, default=DEFAULT_LANGUAGE
                 ): vol.In(list(SUPPORTED_LANGUAGES)),

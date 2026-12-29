@@ -8,10 +8,11 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_DEVICE_ID, CONF_TOKEN, DOMAIN
+from .const import DOMAIN
 from .coordinator import DimplexUhiCoordinator
 
-TO_REDACT = {CONF_TOKEN, CONF_DEVICE_ID, "mac"}
+# token/device_id: no longer asked for, but still in entries set up earlier.
+TO_REDACT = {"token", "device_id", "mac"}
 
 
 async def async_get_config_entry_diagnostics(

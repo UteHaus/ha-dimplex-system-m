@@ -27,10 +27,6 @@ class UhiApiError(Exception):
     """Generic error during UHI communication."""
 
 
-class UhiAuthError(UhiApiError):
-    """Authentication failed (401/403)."""
-
-
 class UhiConnectionError(UhiApiError):
     """UHI not reachable or not answering in time."""
 
@@ -112,20 +108,9 @@ def parse_api_response(data: Any) -> tuple[str, Any, str] | None:
 class UhiApiClient:
     """Wraps REST and Socket.IO access to a UHI instance."""
 
-    def __init__(
-        self,
-        session: aiohttp.ClientSession,
-        base_url: str,
-        token: str | None = None,
-        device_id: str | None = None,
-    ) -> None:
+    def __init__(self, session: aiohttp.ClientSession, base_url: str) -> None:
         self._session = session
         self._base_url = base_url.rstrip("/")
-        self._headers: dict[str, str] = {}
-        if token:
-            self._headers["Authorization"] = f"Bearer {token}"
-        if device_id:
-            self._headers["Device"] = device_id
 
         self._sio: socketio.AsyncClient | None = None
         # Set by the coordinator.
@@ -156,21 +141,17 @@ class UhiApiClient:
         expect: type = dict,
     ) -> Any:
         """Send a request; a response of another type than `expect` is empty."""
-        headers = dict(self._headers)
-        if payload is not None:
-            headers["Content-Type"] = "application/json"
+        json_body = payload is not None
         try:
             async with self._session.request(
                 method,
                 f"{self._base_url}{path}",
                 params=params,
-                data=None if payload is None else encode_body(payload),
-                headers=headers,
+                data=encode_body(payload) if json_body else None,
+                headers={"Content-Type": "application/json"} if json_body else None,
                 # Writes run a script on the UHI; its proxy gives up after 60 s.
                 timeout=aiohttp.ClientTimeout(total=30 if method == "GET" else 60),
             ) as resp:
-                if resp.status in (401, 403):
-                    raise UhiAuthError(f"HTTP {resp.status} at {path}")
                 resp.raise_for_status()
                 data = await resp.json()
         except (aiohttp.ClientConnectionError, TimeoutError) as exc:

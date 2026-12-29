@@ -8,15 +8,12 @@
           "name": "Display name",
           "host": "Host / IP address",
           "port": "Port",
-          "token": "Token (optional)",
-          "device_id": "Device ID (optional)",
           "language": "Language of entity names"
         }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect.",
-      "invalid_auth": "Authentication failed.",
       "unknown": "Unknown error."
     },
     "abort": {

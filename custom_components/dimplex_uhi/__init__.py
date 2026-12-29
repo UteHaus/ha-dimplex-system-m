@@ -10,11 +10,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import UhiApiClient
 from .config_flow import _build_base_url
 from .const import (
-    CONF_DEVICE_ID,
     CONF_HOST,
     CONF_PORT,
     CONF_STATE_INTERVAL,
-    CONF_TOKEN,
     CONF_VERSION_INTERVAL,
     DEFAULT_STATE_INTERVAL,
     DEFAULT_VERSION_INTERVAL,
@@ -38,14 +36,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = entry.data
     options = entry.options
     base_url = _build_base_url(data[CONF_HOST], data.get(CONF_PORT))
-
-    session = async_get_clientsession(hass)
-    client = UhiApiClient(
-        session,
-        base_url,
-        token=data.get(CONF_TOKEN) or None,
-        device_id=data.get(CONF_DEVICE_ID) or None,
-    )
+    client = UhiApiClient(async_get_clientsession(hass), base_url)
 
     coordinator = DimplexUhiCoordinator(
         hass,

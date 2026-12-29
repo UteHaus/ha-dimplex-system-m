@@ -8,15 +8,12 @@
           "name": "Anzeigename",
           "host": "Host / IP-Adresse",
           "port": "Port",
-          "token": "Token (optional)",
-          "device_id": "Geräte-ID (optional)",
           "language": "Sprache der Entitätsnamen"
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung fehlgeschlagen.",
-      "invalid_auth": "Authentifizierung fehlgeschlagen.",
       "unknown": "Unbekannter Fehler."
     },
     "abort": {

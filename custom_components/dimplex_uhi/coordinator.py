@@ -15,13 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import (
-    UhiApiClient,
-    UhiApiError,
-    UhiAuthError,
-    UhiConnectionError,
-    path_parts,
-)
+from .api import UhiApiClient, UhiApiError, UhiConnectionError, path_parts
 from .const import (
     CONF_LANGUAGE,
     CONF_PARTY_HOURS,
@@ -209,7 +203,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         try:
             return await self.client.get_function_data_groups(wanted)
-        except (UhiAuthError, UhiConnectionError):
+        except UhiConnectionError:
             raise
         except UhiApiError as exc:
             if len(wanted) == 1:
@@ -221,8 +215,6 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for group in wanted:
             try:
                 groups.update(await self.client.get_function_data_groups([group]))
-            except UhiAuthError:
-                raise
             except UhiApiError as exc:
                 failed[group] = exc
         if not groups:
