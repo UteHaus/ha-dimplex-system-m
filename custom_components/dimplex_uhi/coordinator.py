@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import UhiApiClient, UhiApiError, UhiAuthError, path_parts
+from .api import UhiApiClient, UhiApiError, UhiConnectionError, path_parts
 from .const import (
     CONF_LANGUAGE,
     CONF_PARTY_HOURS,
@@ -114,31 +114,29 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client.on_connect = self._handle_socket_connect
         self.client.on_api_response = self._handle_api_response
 
-    async def async_connect_socket(self) -> None:
+    async def async_run_socket(self) -> None:
+        """Push socket session; it ends on disconnect, the next poll restarts it."""
         try:
-            await self.client.connect_socket()
+            await self.client.run_socket()
         except Exception as exc:  # noqa: BLE001
             # Only warn once; retries happen on every poll until it works.
             log = _LOGGER.debug if self._socket_warned else _LOGGER.warning
             log("Socket.IO connection failed (retrying on next poll): %s", exc)
             self._socket_warned = True
-        else:
-            self._socket_warned = False
 
     @callback
     def _ensure_socket(self) -> None:
-        """(Re)start the socket connection in the background if needed."""
-        if self.client.socket_active:
-            return
+        """(Re)start the socket session in the background if needed."""
         if self._socket_task is not None and not self._socket_task.done():
             return
         self._socket_task = self.entry.async_create_background_task(
-            self.hass, self.async_connect_socket(), f"{DOMAIN} socket connect"
+            self.hass, self.async_run_socket(), f"{DOMAIN} socket"
         )
 
     @callback
     def _handle_socket_connect(self) -> None:
         """Catch up on changes missed while the socket was down."""
+        self._socket_warned = False
         # Grace period until the first change bundle arrives.
         self._last_bundle = time.monotonic()
         if not self._socket_seen:
@@ -203,7 +201,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         try:
             return await self.client.get_function_data_groups(wanted)
-        except UhiAuthError:
+        except UhiConnectionError:
             raise
         except UhiApiError as exc:
             if len(wanted) == 1:
@@ -215,8 +213,6 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for group in wanted:
             try:
                 groups.update(await self.client.get_function_data_groups([group]))
-            except UhiAuthError:
-                raise
             except UhiApiError as exc:
                 failed[group] = exc
         if not groups:
@@ -575,7 +571,11 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.is_automatic is None:
             # Sending is_automatic_mode=0 blindly would switch automatic off.
             await self._async_refresh_current_mode()
-        await self._async_put_mode(mode_id, bool(self.is_automatic), **extra)
+        if self.is_automatic is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="automatic_unknown"
+            )
+        await self._async_put_mode(mode_id, self.is_automatic, **extra)
 
     async def async_set_automatic(self, enabled: bool) -> None:
         await self._async_put_mode(self._require_switchable_mode(), enabled)

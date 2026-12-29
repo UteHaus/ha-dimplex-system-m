@@ -18,7 +18,7 @@
 - The local device API has no authentication; the firewall is the only protection.
 
 ## Home Assistant pitfalls
-- HA 2026.10 prefixes new entity ids with the area; `entity_id_adder` suggests ids without it, `migrate.py` fixes old ones.
+- HA 2026.10 prefixes new entity ids with the area; `entity_id_adder` suggests ids without it. Existing ids are never renamed (HACS review).
 - Changing an entity's platform (number → sensor) creates a new entity; migrate the registry instead of leaving orphans.
 
 ## Working on the real device

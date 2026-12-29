@@ -10,18 +10,16 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import UhiApiClient
 from .config_flow import _build_base_url
 from .const import (
-    CONF_DEVICE_ID,
     CONF_HOST,
     CONF_PORT,
     CONF_STATE_INTERVAL,
-    CONF_TOKEN,
     CONF_VERSION_INTERVAL,
     DEFAULT_STATE_INTERVAL,
     DEFAULT_VERSION_INTERVAL,
     DOMAIN,
 )
 from .coordinator import DimplexUhiCoordinator
-from .migrate import async_migrate_entities
+from .migrate import async_migrate_entry  # noqa: F401  (HA hook)
 from .names import preload
 
 PLATFORMS: list[Platform] = [
@@ -38,14 +36,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = entry.data
     options = entry.options
     base_url = _build_base_url(data[CONF_HOST], data.get(CONF_PORT))
-
-    session = async_get_clientsession(hass)
-    client = UhiApiClient(
-        session,
-        base_url,
-        token=data.get(CONF_TOKEN) or None,
-        device_id=data.get(CONF_DEVICE_ID) or None,
-    )
+    client = UhiApiClient(async_get_clientsession(hass), base_url)
 
     coordinator = DimplexUhiCoordinator(
         hass,
@@ -66,7 +57,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    async_migrate_entities(hass, entry, coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -74,12 +64,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # The socket runs as an entry background task: HA cancels it on unload.
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    coordinator: DimplexUhiCoordinator | None = hass.data.get(DOMAIN, {}).pop(
-        entry.entry_id, None
-    )
-    if coordinator is not None:
-        await coordinator.client.disconnect_socket()
+    hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return unload_ok
 
 

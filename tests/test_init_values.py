@@ -21,6 +21,7 @@ import custom_components.dimplex_uhi.api  # noqa: F401
 from custom_components.dimplex_uhi.api import (
     UhiApiClient,
     UhiApiError,
+    UhiConnectionError,
     encode_body,
     parse_api_response,
 )
@@ -157,8 +158,7 @@ def api():
         "start_update": AsyncMock(
             return_value={"code": 10, "state": "REQUESTED", "component": "UHI"}
         ),
-        "connect_socket": AsyncMock(),
-        "disconnect_socket": AsyncMock(),
+        "run_socket": AsyncMock(),
     }
     patches = [patch(f"{BASE}.{name}", mock) for name, mock in mocks.items()]
     for p in patches:
@@ -172,7 +172,15 @@ async def _setup(hass, options=None):
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=SERIAL,
-        data={"name": "WP", "host": "uhi", "port": 8080, "language": "de"},
+        # token/device_id: left over in entries from 0.2.x, removed by migration.
+        data={
+            "name": "WP",
+            "host": "uhi",
+            "port": 8080,
+            "language": "de",
+            "token": "x",
+            "device_id": "y",
+        },
         options=options or {},
     )
     entry.add_to_hass(hass)
@@ -218,6 +226,26 @@ async def test_select_mode_keeps_automatic_and_party_end(
     )
     args, kwargs = api["set_operation_mode"].await_args
     assert args == (3, True) and "dateEnd" in kwargs
+
+
+async def test_select_mode_unknown_automatic_does_not_write(
+    hass: HomeAssistant, api
+) -> None:
+    """An unreadable automatic flag must not be sent as 0 (automatic off)."""
+    _, coord = await _setup(hass)
+    mode = _state(hass, "BA_aktiv")
+    # Refresh fails, or succeeds without the flag.
+    for refresh in (UhiApiError("timeout"), {"id": 1}):
+        coord.is_automatic = None
+        api["get_operation_mode"].side_effect = [refresh]
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": mode.entity_id, "option": "Sommer"},
+                blocking=True,
+            )
+    api["set_operation_mode"].assert_not_awaited()
 
 
 async def test_automatic_switch(hass: HomeAssistant, api) -> None:
@@ -386,12 +414,12 @@ async def test_ww_min_write(hass: HomeAssistant, api) -> None:
 
 
 async def test_socket_retry_and_refresh_on_connect(hass: HomeAssistant, api) -> None:
-    api["connect_socket"].side_effect = ConnectionError("down")
+    api["run_socket"].side_effect = ConnectionError("down")
     _, coord = await _setup(hass)
-    assert api["connect_socket"].await_count == 1
+    assert api["run_socket"].await_count == 1
     await coord.async_refresh()
     await hass.async_block_till_done()
-    assert api["connect_socket"].await_count == 2
+    assert api["run_socket"].await_count == 2
 
     calls = api["get_function_data_groups"].await_count
     coord._handle_socket_connect()  # first connect after setup: no extra poll
@@ -450,10 +478,13 @@ async def test_unknown_group_is_skipped(hass: HomeAssistant, api) -> None:
 
 async def test_unreachable_uhi_skips_no_group(hass: HomeAssistant, api) -> None:
     _, coord = await _setup(hass)
-    api["get_function_data_groups"].side_effect = UhiApiError("timeout")
+    api["get_function_data_groups"].reset_mock()
+    api["get_function_data_groups"].side_effect = UhiConnectionError("timeout")
     await coord.async_refresh()
     assert not coord.last_update_success
     assert coord._skipped_groups == {}
+    # No group-by-group fallback: each request would wait for the timeout.
+    assert api["get_function_data_groups"].await_count == 1
 
 
 async def test_number_limits_prefer_uhi(hass: HomeAssistant, api) -> None:
@@ -681,15 +712,24 @@ async def test_config_flow_uses_serial_without_mac(hass: HomeAssistant, api) -> 
         )
     assert result["type"] == "create_entry"
     assert result["result"].unique_id == SERIAL
+    # No token/device id: the local UHI API does not evaluate them.
+    assert result["result"].data == {"name": "WP", "host": "uhi", "language": "de"}
 
 
 async def test_entity_migration(hass: HomeAssistant, api) -> None:
-    """Replaced entities keep their ids; area-prefixed ids are renamed."""
+    """Replaced entities keep their ids; other ids are never renamed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=SERIAL,
         title="WP",
-        data={"name": "WP", "host": "uhi", "port": 8080, "language": "de"},
+        data={
+            "name": "WP",
+            "host": "uhi",
+            "port": 8080,
+            "language": "de",
+            "token": "x",
+            "device_id": "y",
+        },
     )
     entry.add_to_hass(hass)
     area = ar.async_get(hass).async_create("Keller")
@@ -714,8 +754,6 @@ async def test_entity_migration(hass: HomeAssistant, api) -> None:
     old("sensor", "P_WW_MIN_TEMP", "wp_minimaltemperatur")
     old("number", "P_WW_SOLL", "wp_warmwassersolltemperatur")
     old("select", "rapidheating_HK1", "keller_wp_hk1_schnellaufheizung")
-    old("sensor", "E_Vorl_T", "wp_vorlauftemperatur")
-    old("sensor", "E_Vorl_T_WP", "keller_wp_vorlauftemperatur")
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -734,13 +772,13 @@ async def test_entity_migration(hass: HomeAssistant, api) -> None:
     assert uid("sensor.wp_minimaltemperatur") is None
     # Hot water setpoint keeps its entity.
     assert hass.states.get("number.wp_warmwassersolltemperatur").state == "50"
-    # Area prefix generated by HA removed; new entities without area.
-    assert uid("select.wp_hk1_schnellaufheizung") == f"{SERIAL}_rapidheating_HK1"
+    # Area-prefixed ids are left alone; new entities get ids without area.
+    assert uid("select.keller_wp_hk1_schnellaufheizung") == f"{SERIAL}_rapidheating_HK1"
     assert uid("number.wp_automatik_heizgrenze") == f"{SERIAL}_mode_limitTempHeating"
     assert uid("sensor.wp_smart_grid") == f"{SERIAL}_smart_grid"
-    # Target taken by another entity: next free id, nothing overwritten.
-    assert uid("sensor.wp_vorlauftemperatur") == f"{SERIAL}_E_Vorl_T"
-    assert uid("sensor.wp_vorlauftemperatur_2") == f"{SERIAL}_E_Vorl_T_WP"
+    # Runs once: entry migrated, obsolete options dropped.
+    assert entry.minor_version == 2
+    assert "token" not in entry.data and "device_id" not in entry.data
 
 
 async def test_uhi_update(hass: HomeAssistant, api) -> None:

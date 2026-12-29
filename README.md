@@ -66,6 +66,29 @@ The UHI firewall **blocks the API port (tcp/80)** from the network but allows
 SSH (tcp/22) and loopback. Pick **one** of the options below so Home Assistant
 can read/write the API. Option A is recommended (no UHI change).
 
+### SSH access to the UHI
+
+Both options need SSH as user `pi`. Dimplex does not hand out its password;
+the only way is to set your own on the UHI's SD card (a Raspberry Pi):
+
+1. Switch the heat pump controller off and take the SD card out of the UHI.
+   Make a backup image first, e.g. `sudo dd if=/dev/sdX of=uhi-backup.img bs=4M`.
+2. Mount the card's root partition (ext4, the larger one) on a Linux PC,
+   e.g. at `/mnt/uhi`.
+3. Either set a new password for `pi`: create a hash with
+   `openssl passwd -6` and replace the second field of the `pi:` line in
+   `/mnt/uhi/etc/shadow` (`pi:<hash>:...`) with it,
+4. or add your SSH public key (no password needed afterwards, as the Docker
+   tunnel requires):
+   ```bash
+   sudo mkdir -p /mnt/uhi/home/pi/.ssh
+   cat ~/.ssh/id_ed25519.pub | sudo tee -a /mnt/uhi/home/pi/.ssh/authorized_keys
+   sudo chown -R --reference=/mnt/uhi/home/pi /mnt/uhi/home/pi/.ssh
+   sudo chmod 700 /mnt/uhi/home/pi/.ssh
+   sudo chmod 600 /mnt/uhi/home/pi/.ssh/authorized_keys
+   ```
+5. Unmount, put the card back and switch the controller on.
+
 ### Option A — SSH tunnel (no UHI change, firewall stays on)
 
 The API is forwarded over SSH to `127.0.0.1:<API_PORT>` on the device, where it
