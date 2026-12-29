@@ -110,7 +110,10 @@ starts only when you click *Install*.
 The UHI firewall blocks the API port on the network. If Home Assistant cannot
 reach the UHI host directly, use one of the options described in the
 [repository README](../README.md#reaching-uhi-through-its-firewall) – an SSH
-tunnel (no UHI change) or a targeted firewall allow-rule. When tunnelling, enter
+tunnel (no UHI change) or a targeted firewall allow-rule. Both need SSH access
+as user `pi`; Dimplex does not hand out its password, see
+[SSH access to the UHI](../README.md#ssh-access-to-the-uhi) for setting your
+own via the SD card. When tunnelling, enter
 the local/forwarded address (e.g. `localhost:8080` or `uhi-tunnel:8080`) as the
 integration host.
 
