@@ -15,7 +15,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import UhiApiClient, UhiApiError, UhiAuthError, path_parts
+from .api import (
+    UhiApiClient,
+    UhiApiError,
+    UhiAuthError,
+    UhiConnectionError,
+    path_parts,
+)
 from .const import (
     CONF_LANGUAGE,
     CONF_PARTY_HOURS,
@@ -203,7 +209,7 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         try:
             return await self.client.get_function_data_groups(wanted)
-        except UhiAuthError:
+        except (UhiAuthError, UhiConnectionError):
             raise
         except UhiApiError as exc:
             if len(wanted) == 1:

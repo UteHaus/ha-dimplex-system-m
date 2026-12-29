@@ -31,6 +31,10 @@ class UhiAuthError(UhiApiError):
     """Authentication failed (401/403)."""
 
 
+class UhiConnectionError(UhiApiError):
+    """UHI not reachable or not answering in time."""
+
+
 def _js_value(value: Any) -> Any:
     """Integral floats as int, like JavaScript prints them (10.0 -> 10)."""
     if isinstance(value, float) and value.is_integer():
@@ -169,7 +173,9 @@ class UhiApiClient:
                     raise UhiAuthError(f"HTTP {resp.status} at {path}")
                 resp.raise_for_status()
                 data = await resp.json()
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientConnectionError, TimeoutError) as exc:
+            raise UhiConnectionError(f"{method} {path} failed: {exc}") from exc
+        except (aiohttp.ClientError, ValueError) as exc:
             raise UhiApiError(f"{method} {path} failed: {exc}") from exc
         return data if isinstance(data, expect) else expect()
 
