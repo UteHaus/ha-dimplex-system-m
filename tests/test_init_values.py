@@ -21,6 +21,7 @@ import custom_components.dimplex_uhi.api  # noqa: F401
 from custom_components.dimplex_uhi.api import (
     UhiApiClient,
     UhiApiError,
+    UhiConnectionError,
     encode_body,
     parse_api_response,
 )
@@ -218,6 +219,26 @@ async def test_select_mode_keeps_automatic_and_party_end(
     )
     args, kwargs = api["set_operation_mode"].await_args
     assert args == (3, True) and "dateEnd" in kwargs
+
+
+async def test_select_mode_unknown_automatic_does_not_write(
+    hass: HomeAssistant, api
+) -> None:
+    """An unreadable automatic flag must not be sent as 0 (automatic off)."""
+    _, coord = await _setup(hass)
+    mode = _state(hass, "BA_aktiv")
+    # Refresh fails, or succeeds without the flag.
+    for refresh in (UhiApiError("timeout"), {"id": 1}):
+        coord.is_automatic = None
+        api["get_operation_mode"].side_effect = [refresh]
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": mode.entity_id, "option": "Sommer"},
+                blocking=True,
+            )
+    api["set_operation_mode"].assert_not_awaited()
 
 
 async def test_automatic_switch(hass: HomeAssistant, api) -> None:
@@ -450,10 +471,13 @@ async def test_unknown_group_is_skipped(hass: HomeAssistant, api) -> None:
 
 async def test_unreachable_uhi_skips_no_group(hass: HomeAssistant, api) -> None:
     _, coord = await _setup(hass)
-    api["get_function_data_groups"].side_effect = UhiApiError("timeout")
+    api["get_function_data_groups"].reset_mock()
+    api["get_function_data_groups"].side_effect = UhiConnectionError("timeout")
     await coord.async_refresh()
     assert not coord.last_update_success
     assert coord._skipped_groups == {}
+    # No group-by-group fallback: each request would wait for the timeout.
+    assert api["get_function_data_groups"].await_count == 1
 
 
 async def test_number_limits_prefer_uhi(hass: HomeAssistant, api) -> None:

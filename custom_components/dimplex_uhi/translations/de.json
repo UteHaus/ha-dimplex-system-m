@@ -43,6 +43,9 @@
     "mode_unknown": {
       "message": "Der aktuelle Betriebsmodus ist noch nicht bekannt."
     },
+    "automatic_unknown": {
+      "message": "Ob der Automatikbetrieb aktiv ist, ist noch nicht bekannt. Betriebsmodus nicht geändert."
+    },
     "automatic_timed_mode": {
       "message": "Der Automatikbetrieb kann während Party/Urlaub nicht umgeschaltet werden."
     },

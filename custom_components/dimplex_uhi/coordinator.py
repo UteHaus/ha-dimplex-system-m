@@ -575,7 +575,11 @@ class DimplexUhiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.is_automatic is None:
             # Sending is_automatic_mode=0 blindly would switch automatic off.
             await self._async_refresh_current_mode()
-        await self._async_put_mode(mode_id, bool(self.is_automatic), **extra)
+        if self.is_automatic is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="automatic_unknown"
+            )
+        await self._async_put_mode(mode_id, self.is_automatic, **extra)
 
     async def async_set_automatic(self, enabled: bool) -> None:
         await self._async_put_mode(self._require_switchable_mode(), enabled)

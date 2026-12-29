@@ -43,6 +43,9 @@
     "mode_unknown": {
       "message": "The current operation mode is not known yet."
     },
+    "automatic_unknown": {
+      "message": "Whether automatic mode is active is not known yet. Operation mode not changed."
+    },
     "automatic_timed_mode": {
       "message": "Automatic mode cannot be changed during party/holiday mode."
     },
