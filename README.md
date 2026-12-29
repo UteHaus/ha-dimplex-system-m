@@ -133,10 +133,7 @@ See [`tools/`](tools/) for both scripts. They are interactive (prompt for
 
 The official Dimplex artwork for the `dimplex_uhi` domain lives in
 [`custom_components/dimplex_uhi/brand/`](custom_components/dimplex_uhi/brand/).
-Home Assistant 2026.3+ serves it directly from there; older versions only
-show it once submitted to the
-[home-assistant/brands](https://github.com/home-assistant/brands) repo under
-`custom_integrations/dimplex_uhi/`.
+Home Assistant 2026.3+ serves it directly from there.
 
 ## Regenerating name/metadata files
 
