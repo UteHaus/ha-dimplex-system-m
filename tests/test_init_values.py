@@ -25,6 +25,7 @@ from custom_components.dimplex_uhi.api import (
     encode_body,
     parse_api_response,
 )
+from custom_components.dimplex_uhi.entity import web_ui_url
 
 DOMAIN = "dimplex_uhi"
 SERIAL = "WPM123456"
@@ -202,6 +203,26 @@ async def test_mode_and_automatic_initialized(hass: HomeAssistant, api) -> None:
     await _setup(hass)
     assert _state(hass, "BA_aktiv").state == "Winter"
     assert _state(hass, "P_TBaUs").state == "on"
+
+
+async def test_device_links_uhi_web_ui(hass: HomeAssistant, api) -> None:
+    entry, _ = await _setup(hass)
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.configuration_url == "http://uhi/?system=uhi"
+
+
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("uhi", "http://uhi/?system=uhi"),
+        ("1.2.3.4:8080", "http://1.2.3.4/?system=uhi"),
+        ("http://uhi:8080/", "http://uhi/?system=uhi"),
+        ("https://uhi", "http://uhi/?system=uhi"),
+        ("[fe80::1]:8080", "http://[fe80::1]/?system=uhi"),
+    ],
+)
+def test_web_ui_url(host, url) -> None:
+    assert web_ui_url(host) == url
 
 
 async def test_select_mode_keeps_automatic_and_party_end(

@@ -4,17 +4,26 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 from homeassistant.core import callback
 from homeassistant.helpers.entity import DeviceInfo, Entity, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
+from yarl import URL
 
-from .const import DOMAIN, MANUFACTURER, MODEL
+from .const import CONF_HOST, DOMAIN, MANUFACTURER, MODEL
 from .coordinator import DimplexUhiCoordinator
 from .models import is_curated
 from .names import device_keys, resolve_name
+
+
+def web_ui_url(host: str) -> str:
+    """UHI web frontend: always http on port 80 (proxy), any API port dropped."""
+    host = host.strip()
+    name = urlsplit(host if "://" in host else f"//{host}").hostname
+    return str(URL.build(scheme="http", host=name, path="/", query={"system": "uhi"}))
 
 
 def build_device_info(coordinator: DimplexUhiCoordinator) -> DeviceInfo:
@@ -25,6 +34,7 @@ def build_device_info(coordinator: DimplexUhiCoordinator) -> DeviceInfo:
         manufacturer=MANUFACTURER,
         model=MODEL,
         name=entry.title,
+        configuration_url=web_ui_url(entry.data[CONF_HOST]),
     )
     if uhi.get("version"):
         info["sw_version"] = uhi["version"]
